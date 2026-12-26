@@ -1,0 +1,229 @@
+
+=== 03_test_data.sql ===
+BEGIN
+SET
+DO
+COMMIT
+SET
+CONSTRAINT_CHECKS_BEGIN
+NOTICE:  PASS unique_violation: uq_accounts_account_number
+NOTICE:  PASS check_violation: chk_loan_payments_amount
+DO
+CONSTRAINT_CHECKS_END
+NOTICE:  PASS foreign_key_violation: fk_account_clients_client
+
+=== 04_access_checks.sql ===
+ACCESS_CHECKS_BEGIN
+      rolname      | rolcanlogin | rolsuper | rolcreatedb | rolcreaterole 
+-------------------+-------------+----------+-------------+---------------
+ variant_17_admin  | t           | f        | f           | f
+ variant_17_owner  | f           | f        | f           | f
+ variant_17_reader | t           | f        | f           | f
+ variant_17_ro     | f           | f        | f           | f
+ variant_17_rw     | f           | f        | f           | f
+ variant_17_writer | t           | f        | f           | f
+(6 rows)
+
+               relname               |      owner       
+-------------------------------------+------------------
+ accounts_account_id_seq             | variant_17_owner
+ branches_branch_id_seq              | variant_17_owner
+ cards_card_id_seq                   | variant_17_owner
+ clients_client_id_seq               | variant_17_owner
+ currencies_currency_id_seq          | variant_17_owner
+ exchange_rates_exchange_rate_id_seq | variant_17_owner
+ loan_payments_loan_payment_id_seq   | variant_17_owner
+ loans_loan_id_seq                   | variant_17_owner
+ postings_posting_id_seq             | variant_17_owner
+ transfers_transfer_id_seq           | variant_17_owner
+ account_clients                     | variant_17_owner
+ accounts                            | variant_17_owner
+ branches                            | variant_17_owner
+ cards                               | variant_17_owner
+ clients                             | variant_17_owner
+ currencies                          | variant_17_owner
+ exchange_rates                      | variant_17_owner
+ loan_payments                       | variant_17_owner
+ loans                               | variant_17_owner
+ postings                            | variant_17_owner
+ transfers                           | variant_17_owner
+(21 rows)
+
+BEGIN
+SET
+ADMIN_CREATE_FUTURE_OBJECTS
+SET
+CREATE TABLE
+CREATE SEQUENCE
+RESET
+SET
+DO
+RESET
+SET
+WRITER_EXISTING_TABLE_CRUD
+NOTICE:  PASS admin cannot create in public
+ existing_clients 
+------------------
+                2
+(1 row)
+
+INSERT 0 1
+UPDATE 1
+DELETE 1
+ existing_sequence_value 
+-------------------------
+                       4
+(1 row)
+
+WRITER_FUTURE_OBJECTS
+INSERT 0 1
+ probe_count 
+-------------
+           1
+(1 row)
+
+UPDATE 1
+DELETE 1
+NOTICE:  PASS writer cannot create table
+DO
+RESET
+SET
+READER_EXISTING_AND_FUTURE_SELECT
+ existing_clients 
+------------------
+                2
+(1 row)
+
+ probe_count 
+-------------
+           0
+(1 row)
+
+NOTICE:  PASS reader cannot insert existing table
+NOTICE:  PASS reader cannot insert future table
+NOTICE:  PASS reader cannot advance future sequence
+DO
+RESET
+ROLLBACK
+SAMPLE_BALANCES
+    account_number    | current_balance 
+----------------------+-----------------
+ 40817810000000000001 |          750.00
+ 40817810000000000002 |          450.00
+(2 rows)
+
+SAMPLE_TRANSFER
+ transfer_id | postings_count | debit_count | credit_count | min_amount | max_amount | accounts_count | currency_count | initiator_owns_debit 
+-------------+----------------+-------------+--------------+------------+------------+----------------+----------------+----------------------
+           1 |              2 |           1 |            1 |     250.00 |     250.00 |              2 |              1 | t
+(1 row)
+
+ACCESS_CHECKS_END
+
+=== Re-run 04_access_checks.sql after targeting probe row by ID ===
+ACCESS_CHECKS_BEGIN
+      rolname      | rolcanlogin | rolsuper | rolcreatedb | rolcreaterole 
+-------------------+-------------+----------+-------------+---------------
+ variant_17_admin  | t           | f        | f           | f
+ variant_17_owner  | f           | f        | f           | f
+ variant_17_reader | t           | f        | f           | f
+ variant_17_ro     | f           | f        | f           | f
+ variant_17_rw     | f           | f        | f           | f
+ variant_17_writer | t           | f        | f           | f
+(6 rows)
+
+               relname               |      owner       
+-------------------------------------+------------------
+ accounts_account_id_seq             | variant_17_owner
+ branches_branch_id_seq              | variant_17_owner
+ cards_card_id_seq                   | variant_17_owner
+ clients_client_id_seq               | variant_17_owner
+ currencies_currency_id_seq          | variant_17_owner
+ exchange_rates_exchange_rate_id_seq | variant_17_owner
+ loan_payments_loan_payment_id_seq   | variant_17_owner
+ loans_loan_id_seq                   | variant_17_owner
+ postings_posting_id_seq             | variant_17_owner
+ transfers_transfer_id_seq           | variant_17_owner
+ account_clients                     | variant_17_owner
+ accounts                            | variant_17_owner
+ branches                            | variant_17_owner
+ cards                               | variant_17_owner
+ clients                             | variant_17_owner
+ currencies                          | variant_17_owner
+ exchange_rates                      | variant_17_owner
+ loan_payments                       | variant_17_owner
+ loans                               | variant_17_owner
+ postings                            | variant_17_owner
+ transfers                           | variant_17_owner
+(21 rows)
+
+BEGIN
+SET
+ADMIN_CREATE_FUTURE_OBJECTS
+SET
+CREATE TABLE
+CREATE SEQUENCE
+RESET
+SET
+NOTICE:  PASS admin cannot create in public
+DO
+RESET
+SET
+WRITER_EXISTING_TABLE_CRUD
+ existing_clients 
+------------------
+                2
+(1 row)
+
+INSERT 0 1
+UPDATE 1
+DELETE 1
+ existing_sequence_value 
+-------------------------
+                       6
+(1 row)
+
+WRITER_FUTURE_OBJECTS
+INSERT 0 1
+ probe_count 
+-------------
+           1
+(1 row)
+
+UPDATE 1
+DELETE 1
+DO
+RESET
+NOTICE:  PASS writer cannot create table
+SET
+READER_EXISTING_AND_FUTURE_SELECT
+ existing_clients 
+------------------
+                2
+(1 row)
+
+ probe_count 
+-------------
+           0
+(1 row)
+
+NOTICE:  PASS reader cannot insert existing table
+NOTICE:  PASS reader cannot insert future table
+NOTICE:  PASS reader cannot advance future sequence
+DO
+RESET
+ROLLBACK
+SAMPLE_BALANCES
+    account_number    | current_balance 
+----------------------+-----------------
+ 40817810000000000001 |          750.00
+ 40817810000000000002 |          450.00
+(2 rows)
+
+SAMPLE_TRANSFER
+ transfer_id | postings_count | debit_count | credit_count | min_amount | max_amount | accounts_count | currency_count | initiator_owns_debit 
+-------------+----------------+-------------+--------------+------------+------------+----------------+----------------+----------------------
+           1 |              2 |           1 |            1 |     250.00 |     250.00 |              2 |              1 | t
+(1 row)
+
+ACCESS_CHECKS_END

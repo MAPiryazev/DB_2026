@@ -1,0 +1,56 @@
+=== Login writer ===
+   session_user    |   current_user    | clients 
+-------------------+-------------------+---------
+ variant_17_writer | variant_17_writer |       2
+(1 row)
+
+=== Login reader ===
+   session_user    |   current_user    | clients 
+-------------------+-------------------+---------
+ variant_17_reader | variant_17_reader |       2
+(1 row)
+
+=== Model inventory ===
+ tables | columns 
+--------+---------
+     11 |      45
+(1 row)
+
+ contype | count 
+---------+-------
+ c       |    14
+ f       |    14
+ p       |    11
+ u       |     4
+(4 rows)
+
+ secondary_indexes 
+-------------------
+                11
+(1 row)
+
+
+=== Actual login admin ===
+   session_user   |   current_user   | clients 
+------------------+------------------+---------
+ variant_17_admin | variant_17_admin |       2
+(1 row)
+
+
+=== Login authentication ===
+local   all             all                                     trust
+host    all             all             127.0.0.1/32            trust
+host    all             all             ::1/128                 trust
+local   replication     all                                     trust
+host    replication     all             127.0.0.1/32            trust
+host    replication     all             ::1/128                 trust
+host all all all scram-sha-256
+
+=== Membership ===
+    login_role     |    group_role    
+-------------------+------------------
+ variant_17_admin  | variant_17_owner
+ variant_17_reader | variant_17_ro
+ variant_17_writer | variant_17_rw
+(3 rows)
+

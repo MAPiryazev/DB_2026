@@ -1,0 +1,52 @@
+BEGIN;
+
+CREATE ROLE variant_17_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+CREATE ROLE variant_17_rw NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+CREATE ROLE variant_17_ro NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+
+CREATE ROLE variant_17_admin LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD 'Owner_Example_2026' IN ROLE variant_17_owner;
+CREATE ROLE variant_17_writer LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD 'Writer_Example_2026' IN ROLE variant_17_rw;
+CREATE ROLE variant_17_reader LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD 'Reader_Example_2026' IN ROLE variant_17_ro;
+
+ALTER SCHEMA variant_17 OWNER TO variant_17_owner;
+ALTER TABLE variant_17.clients OWNER TO variant_17_owner;
+ALTER TABLE variant_17.branches OWNER TO variant_17_owner;
+ALTER TABLE variant_17.currencies OWNER TO variant_17_owner;
+ALTER TABLE variant_17.accounts OWNER TO variant_17_owner;
+ALTER TABLE variant_17.account_clients OWNER TO variant_17_owner;
+ALTER TABLE variant_17.cards OWNER TO variant_17_owner;
+ALTER TABLE variant_17.transfers OWNER TO variant_17_owner;
+ALTER TABLE variant_17.postings OWNER TO variant_17_owner;
+ALTER TABLE variant_17.loans OWNER TO variant_17_owner;
+ALTER TABLE variant_17.loan_payments OWNER TO variant_17_owner;
+ALTER TABLE variant_17.exchange_rates OWNER TO variant_17_owner;
+
+REVOKE ALL ON SCHEMA variant_17 FROM PUBLIC;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+REVOKE ALL ON ALL TABLES IN SCHEMA variant_17 FROM PUBLIC;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA variant_17 FROM PUBLIC;
+
+DO $$
+BEGIN
+    EXECUTE format('REVOKE ALL ON DATABASE %I FROM PUBLIC', current_database());
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO variant_17_owner, variant_17_rw, variant_17_ro', current_database());
+END
+$$;
+
+GRANT USAGE ON SCHEMA variant_17 TO variant_17_rw, variant_17_ro;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA variant_17 TO variant_17_rw;
+GRANT SELECT ON ALL TABLES IN SCHEMA variant_17 TO variant_17_ro;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA variant_17 TO variant_17_rw;
+
+ALTER DEFAULT PRIVILEGES FOR ROLE variant_17_owner IN SCHEMA variant_17
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO variant_17_rw;
+ALTER DEFAULT PRIVILEGES FOR ROLE variant_17_owner IN SCHEMA variant_17
+    GRANT SELECT ON TABLES TO variant_17_ro;
+ALTER DEFAULT PRIVILEGES FOR ROLE variant_17_owner IN SCHEMA variant_17
+    GRANT USAGE, SELECT ON SEQUENCES TO variant_17_rw;
+
+ALTER ROLE variant_17_admin SET search_path = variant_17, pg_catalog;
+ALTER ROLE variant_17_writer SET search_path = variant_17, pg_catalog;
+ALTER ROLE variant_17_reader SET search_path = variant_17, pg_catalog;
+
+COMMIT;

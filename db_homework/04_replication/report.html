@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Лабораторная работа 4 — Логическая репликация PostgreSQL</title>
+<style>
+@page { size: A4; margin: 18mm 16mm; }
+body { font-family: 'Liberation Sans', 'DejaVu Sans', sans-serif; font-size: 10pt; line-height: 1.45; color: #172534; }
+h1 { font-size: 20pt; margin-bottom: 4pt; }
+h2 { font-size: 14pt; margin-top: 20pt; border-bottom: 1px solid #aab9c6; padding-bottom: 3pt; }
+h3 { font-size: 11.5pt; margin-top: 14pt; }
+code { font-family: 'DejaVu Sans Mono', monospace; font-size: 8.6pt; background: #f0f4f8; padding: 0 2px; border-radius: 2px; }
+pre { font-family: 'DejaVu Sans Mono', monospace; font-size: 8.2pt; background: #f5f8fb; border: 1px solid #d3dee8; border-radius: 3px; padding: 8px; white-space: pre-wrap; word-break: break-all; page-break-inside: avoid; }
+table { width: 100%; border-collapse: collapse; margin: 8px 0; page-break-inside: avoid; }
+th, td { border: 1px solid #aab9c6; padding: 5px 6px; vertical-align: top; text-align: left; }
+th { background: #dae8f0; }
+.cover { text-align: center; padding-top: 60mm; page-break-after: always; }
+.cover h1 { font-size: 24pt; }
+.cover .sub { font-size: 13pt; margin-top: 10pt; }
+.cover .meta { margin-top: 50mm; font-size: 11pt; line-height: 2; }
+.note { color: #526677; font-size: 9pt; }
+.q { font-weight: bold; margin-top: 8pt; }
+ul, ol { margin-top: 4pt; }
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <div class="sub">Курс «Базы данных и SQL»</div>
+  <h1>Лабораторная работа 4</h1>
+  <div class="sub">Логическая репликация PostgreSQL</div>
+  <div class="meta">
+    Студент: Пирязев Михаил Александрович<br>
+    Группа: М80-102СВ-26<br>
+    Дата выполнения: 20.12.2026
+  </div>
+</div>
+
+<h2>1. Цель и задачи</h2>
+<p>Получить работающую связку «издатель–подписчик» логической репликации PostgreSQL и экспериментально подтвердить её поведение: начальное копирование, потоковые INSERT/UPDATE/DELETE, восстановление после паузы подписчика и границы применимости (DDL не переносится).</p>
+<ul>
+  <li>Развернуть publisher и subscriber на PostgreSQL 16 с отдельными томами данных.</li>
+  <li>Создать на издателе схему <code>app</code>, таблицу <code>app.products</code> и тестовый набор.</li>
+  <li>Создать публикацию <code>products_pub</code> и роль <code>replicator</code> с привилегией <code>REPLICATION</code>.</li>
+  <li>Создать на подписчике совместимую таблицу и подписку <code>products_sub</code>.</li>
+  <li>Проверить начальное копирование, репликацию изменений, мониторинг, паузу подписчика и отсутствие репликации DDL.</li>
+</ul>
+
+<h2>2. Среда</h2>
+<table>
+  <tr><th>Компонент</th><th>Значение</th></tr>
+  <tr><td>ОС</td><td>Linux, хост-машина студента</td></tr>
+  <tr><td>Docker / Compose</td><td>Docker 29.6.0, Docker Compose v5.0.2</td></tr>
+  <tr><td>Образ</td><td><code>postgres:16</code> (PostgreSQL 16.16, Debian)</td></tr>
+  <tr><td>Проект</td><td><code>db_homework/04_replication</code></td></tr>
+</table>
+
+<h2>3. Архитектура стенда</h2>
+<table>
+  <tr><th>Параметр</th><th>Publisher</th><th>Subscriber</th></tr>
+  <tr><td>Сервис / контейнер</td><td><code>publisher</code> / <code>pg-publisher</code></td><td><code>subscriber</code> / <code>pg-subscriber</code></td></tr>
+  <tr><td>Порт в Compose / на хосте</td><td>5432 / 5433</td><td>5432 / 5434</td></tr>
+  <tr><td>База</td><td><code>appdb</code></td><td><code>appdb</code></td></tr>
+  <tr><td>Том данных</td><td><code>publisher_data</code></td><td><code>subscriber_data</code></td></tr>
+  <tr><td>Объект репликации</td><td>публикация <code>products_pub</code>, слот <code>products_sub</code></td><td>подписка <code>products_sub</code></td></tr>
+</table>
+<p>Репликация односторонняя (publisher → subscriber). На издателе включены <code>wal_level=logical</code>, <code>max_wal_senders=10</code>, <code>max_replication_slots=10</code>. Роль <code>replicator</code> (LOGIN, REPLICATION) имеет <code>CONNECT</code> на <code>appdb</code>, <code>USAGE</code> на схему <code>app</code> и <code>SELECT</code> на <code>app.products</code> (последнее нужно для начального копирования). У таблицы есть первичный ключ <code>product_id</code>, который служит replica identity для UPDATE/DELETE.</p>
+
+<h2>4. Ход работы</h2>
+
+<h3>4.1. Запуск стенда</h3>
+<pre>cd db_homework/04_replication
+docker compose up -d
+docker compose ps</pre>
+<p>В данном окружении Docker Hub был недоступен (timeout при pull), но образ <code>postgres:16</code> уже присутствовал локально, поэтому стенд поднят через <code>docker compose up -d --pull never</code>. Оба контейнера перешли в состояние <code>healthy</code>; <code>subscriber</code> стартует после <code>publisher</code> благодаря <code>depends_on: condition: service_healthy</code>.</p>
+
+<h3>4.2. Инициализация издателя и подписчика</h3>
+<p><code>publisher-init/01_init.sql</code> выполняется entrypoint'ом ОС при первой инициализации тома: создаёт схему <code>app</code>, таблицу <code>app.products</code> с PK, UNIQUE по <code>sku</code>, CHECK на неотрицательные <code>price</code>/<code>stock</code> и <code>updated_at DEFAULT now()</code>, вставляет 3 строки, создаёт роль <code>replicator</code>, выдаёт права и публикацию <code>products_pub FOR TABLE app.products</code>. <code>subscriber-init/01_init.sql</code> создаёт только совместимую структуру без данных.</p>
+<pre>docker compose exec -T publisher psql -U postgres -d appdb -c "SHOW wal_level;" \
+  -c "SELECT pubname, puballtables, pubinsert, pubupdate, pubdelete FROM pg_publication;" \
+  -c "TABLE app.products;"
+docker compose exec -T subscriber psql -U postgres -d appdb \
+  -c "SELECT count(*) AS rows_before_subscription FROM app.products;"</pre>
+<pre>wal_level = logical
+products_pub | puballtables=f | pubinsert=t | pubupdate=t | pubdelete=t
+publisher: 3 строки (SKU-001 Клавиатура 4500.00/10, SKU-002 Мышь 2200.00/15, SKU-003 Монитор 17500.00/5)
+subscriber: rows_before_subscription = 0</pre>
+
+<h3>4.3. Создание подписки и начальное копирование</h3>
+<p>Подписка создана на subscriber с подключением по имени сервиса <code>publisher:5432</code> (не <code>localhost</code>, который внутри контейнера подписчика указывает на него самого).</p>
+<pre>docker compose exec -T subscriber psql -U postgres -d appdb -c "CREATE SUBSCRIPTION products_sub CONNECTION 'host=publisher port=5432 dbname=appdb user=replicator password=repl_pass' PUBLICATION products_pub;"
+NOTICE:  created replication slot "products_sub" on publisher
+CREATE SUBSCRIPTION</pre>
+<pre>docker compose exec -T subscriber psql -U postgres -d appdb -c "SELECT * FROM app.products ORDER BY product_id;" \
+  -c "SELECT subname, subenabled, subslotname, subpublications FROM pg_subscription;"
+docker compose exec -T publisher psql -U postgres -d appdb -c "SELECT slot_name, slot_type, active, database, confirmed_flush_lsn FROM pg_replication_slots;"</pre>
+<pre>subscriber: 3 строки (те же значения и updated_at, что на publisher)
+pg_subscription: products_sub | t | products_sub | {products_pub}
+pg_replication_slots: products_sub | logical | active=t | appdb | 0/1992058</pre>
+
+<h3>4.4. Репликация INSERT, UPDATE, DELETE</h3>
+<pre>docker compose exec -T publisher psql -U postgres -d appdb -c "BEGIN;
+  INSERT INTO app.products (product_id, sku, name, price, stock) VALUES (4, 'SKU-004', 'Док-станция', 12800.00, 7);
+  UPDATE app.products SET price = 2400.00, stock = 12, updated_at = now() WHERE product_id = 2;
+  DELETE FROM app.products WHERE product_id = 3;
+  COMMIT;"
+docker compose exec -T publisher psql -U postgres -d appdb -c "SELECT product_id, sku, price, stock FROM app.products ORDER BY product_id;"
+docker compose exec -T subscriber psql -U postgres -d appdb -c "SELECT product_id, sku, price, stock FROM app.products ORDER BY product_id;"</pre>
+<table>
+  <tr><th>Проверка</th><th>Ожидание</th><th>Факт на subscriber</th></tr>
+  <tr><td>INSERT</td><td>product_id = 4, SKU-004, 12800.00, 7</td><td>подтверждено</td></tr>
+  <tr><td>UPDATE</td><td>product_id = 2: 2400.00, 12</td><td>подтверждено</td></tr>
+  <tr><td>DELETE</td><td>product_id = 3 отсутствует</td><td>подтверждено</td></tr>
+  <tr><td>Согласованность</td><td>итоговые выборки совпадают</td><td>строки 1, 2, 4 совпали</td></tr>
+</table>
+
+<h3>4.5. Мониторинг состояния репликации</h3>
+<pre>docker compose exec -T publisher psql -U postgres -d appdb \
+  -c "SELECT pid, usename, application_name, state, sync_state, sent_lsn, write_lsn, flush_lsn FROM pg_stat_replication;" \
+  -c "SELECT slot_name, slot_type, active, database, confirmed_flush_lsn FROM pg_replication_slots;"
+docker compose exec -T subscriber psql -U postgres -d appdb \
+  -c "SELECT subname, received_lsn, last_msg_send_time, last_msg_receipt_time, latest_end_lsn, latest_end_time FROM pg_stat_subscription;"</pre>
+<pre>pg_stat_replication: pid=1527 | replicator | products_sub | streaming | async | 0/1992580 | 0/1992580 | 0/1992580
+pg_replication_slots: products_sub | logical | active=t | appdb | 0/1992580
+pg_stat_subscription: products_sub | received_lsn=0/1992580 | last_msg_send_time=2026-12-20 15:57:01.463202+00
+  | last_msg_receipt_time=2026-12-20 15:57:01.463339+00 | latest_end_lsn=0/1992580 | latest_end_time=2026-12-20 15:57:01.463202+00</pre>
+<p>Отставание (lag) равно нулю: <code>received_lsn = latest_end_lsn = confirmed_flush_lsn = 0/1992580</code>. Задержка доставки <code>last_msg_receipt_time − last_msg_send_time</code> ≈ 0.14 мс. Поток асинхронный (<code>sync_state = async</code>), поэтому в общем случае возможна задержка между COMMIT на издателе и применением на подписчике; проверка выполняется повторным SELECT.</p>
+
+<h3>4.6. Пауза подписчика</h3>
+<pre>docker compose stop subscriber
+docker compose exec -T publisher psql -U postgres -d appdb -c "INSERT INTO app.products VALUES (5, 'SKU-005', 'Веб-камера', 6900.00, 9, now());"
+docker compose exec -T publisher psql -U postgres -d appdb -c "SELECT slot_name, active, database, confirmed_flush_lsn FROM pg_replication_slots;" \
+  -c "SELECT count(*) AS wal_files, pg_size_pretty(sum(size)) AS total FROM pg_ls_waldir();"
+docker compose start subscriber
+sleep 3
+docker compose exec -T subscriber psql -U postgres -d appdb -c "SELECT * FROM app.products WHERE product_id = 5;"</pre>
+<pre>во время паузы: products_sub | active=f | appdb | confirmed_flush_lsn=0/1992580 (не продвигался)
+после запуска: subscriber вернул product_id=5, SKU-005, Веб-камера, 6900.00, 9, updated_at 2026-12-20 15:58:53.211113
+состояние WAL после эксперимента: 1 файл, 16 MB; слот active=t, confirmed_flush_lsn=0/19C05C8</pre>
+<p>INSERT на издателе закоммичен и не откатился: слот <code>products_sub</code> сохранял нужные сегменты WAL, а после запуска worker подписки переподключился и применил пропущенное изменение (at-least-once доставка).</p>
+
+<h3>4.7. Границы репликации: DDL не переносится</h3>
+<pre>docker compose exec -T publisher psql -U postgres -d appdb \
+  -c "CREATE TABLE app.audit_notes (note_id integer PRIMARY KEY, note_text text NOT NULL);" \
+  -c "INSERT INTO app.audit_notes VALUES (1, 'Проверка DDL');"
+docker compose exec -T subscriber psql -U postgres -d appdb -c "\dt app.*"
+docker compose exec -T subscriber psql -U postgres -d appdb \
+  -c "CREATE TABLE app.audit_notes (note_id integer PRIMARY KEY, note_text text NOT NULL);"
+docker compose exec -T publisher psql -U postgres -d appdb \
+  -c "ALTER PUBLICATION products_pub ADD TABLE app.audit_notes;" \
+  -c "GRANT SELECT ON app.audit_notes TO replicator;"
+docker compose exec -T subscriber psql -U postgres -d appdb \
+  -c "ALTER SUBSCRIPTION products_sub REFRESH PUBLICATION;"
+sleep 2
+docker compose exec -T subscriber psql -U postgres -d appdb -c "SELECT * FROM app.audit_notes;"</pre>
+<pre>на subscriber до ручного CREATE TABLE: \dt app.* -> только app.products
+после CREATE TABLE на subscriber + ALTER PUBLICATION ADD TABLE + GRANT SELECT + REFRESH PUBLICATION:
+note_id=1, note_text='Проверка DDL'</pre>
+<p>Публикация переносит только DML по строкам уже существующих таблиц. Структуру таблицы на подписчике необходимо создавать заранее, затем добавлять таблицу в публикацию, выдавать <code>SELECT</code> роли репликации и обновлять подписку (<code>ALTER SUBSCRIPTION ... REFRESH PUBLICATION</code>).</p>
+
+<h2>5. Результаты контрольных проверок</h2>
+<table>
+  <tr><th>Проверка</th><th>Команда/операция</th><th>Ожидание</th><th>Факт</th><th>Скриншот</th></tr>
+  <tr><td>Готовность</td><td><code>docker compose ps</code></td><td>2 сервиса healthy</td><td>pg-publisher, pg-subscriber healthy</td><td>1</td></tr>
+  <tr><td>WAL и публикация</td><td><code>SHOW wal_level</code>, <code>pg_publication</code></td><td>logical; t/t/t</td><td>logical; t/t/t</td><td>2</td></tr>
+  <tr><td>До подписки</td><td>SELECT на publisher / count на subscriber</td><td>3 / 0</td><td>3 / 0</td><td>3</td></tr>
+  <tr><td>Подписка</td><td><code>CREATE SUBSCRIPTION</code>, <code>pg_subscription</code></td><td>products_sub, enabled, slot создан</td><td>products_sub | t | products_sub</td><td>4</td></tr>
+  <tr><td>Начальная копия</td><td>SELECT на subscriber</td><td>3 строки</td><td>3 строки совпали с publisher</td><td>5</td></tr>
+  <tr><td>DML</td><td>INSERT + UPDATE + DELETE</td><td>выборки совпадают</td><td>совпали (1, 2, 4)</td><td>6–7</td></tr>
+  <tr><td>Мониторинг</td><td><code>pg_stat_replication</code>, <code>pg_replication_slots</code>, <code>pg_stat_subscription</code></td><td>streaming, active, LSN</td><td>streaming/async, active=t, LSN 0/1992580</td><td>8</td></tr>
+  <tr><td>Пауза</td><td>stop / INSERT / start</td><td>строка 5 появляется</td><td>появилась</td><td>9</td></tr>
+  <tr><td>DDL</td><td><code>CREATE TABLE app.audit_notes</code></td><td>структура не переносится</td><td>не перенесена; после REFRESH данные доехали</td><td>10</td></tr>
+</table>
+<p class="note">Скриншоты 1–10 оформляются в терминале студента по приведённым командам и фактическим выводам; каждый скриншот подтверждает соответствующую строку таблицы.</p>
+
+<h2>6. Диагностика</h2>
+<ul>
+  <li><b>Docker Hub недоступен при <code>docker compose up -d</code>.</b> Причина: истёк таймаут обращения к registry-1.docker.io. Решение: образ <code>postgres:16</code> уже был локально, запуск выполнен с <code>--pull never</code>. Файл <code>compose.yaml</code> оставлен по ТЗ.</li>
+  <li><b><code>ERROR: relation "pg_wal" does not exist</code>.</b> Причина: <code>pg_wal</code> — каталог файловой системы, а не таблица/представление PostgreSQL. Решение: использовать функцию <code>pg_ls_waldir()</code>: <code>SELECT count(*), pg_size_pretty(sum(size)) FROM pg_ls_waldir();</code> — вернулось 1 файл, 16 MB.</li>
+  <li><b>Heredoc не завершался в интерактивном shell.</b> Причина: строка-терминатор <code>SQL</code> была скопирована с ведущими пробелами и не распознана; shell ждал продолжения ввода (<code>&gt;</code>). Решение: терминатор должен начинаться с первого столбца либо использовать <code>psql -c "..."</code> одной строкой.</li>
+</ul>
+
+<h2>7. Ответы на контрольные вопросы</h2>
+<p class="q">1. Почему для UPDATE и DELETE важен первичный ключ или иной replica identity?</p>
+<p>Для UPDATE/DELETE в WAL записывается не полная строка, а идентификация изменяемой строки (старые/новые значения ключевых колонок). По умолчанию replica identity — первичный ключ таблицы. Без PK/уникального индекса подписчик не сможет надёжно найти строку для обновления или удаления; для таблиц без PK используется <code>REPLICA IDENTITY FULL</code> (передаются все старые значения) либо <code>USING INDEX</code>.</p>
+<p class="q">2. Какие операции входят в публикацию по умолчанию и как ограничить их состав?</p>
+<p>По умолчанию публикуются все три операции DML: INSERT, UPDATE, DELETE (<code>pubinsert</code>, <code>pubupdate</code>, <code>pubdelete</code> = true); TRUNCATE — только при <code>WITH (publish_truncate = true)</code> в новых версиях. Состав ограничивается параметрами <code>WITH (publish_insert = false, publish_update = ..., publish_delete = ...)</code>, а также выбором таблиц: <code>FOR TABLE ...</code> вместо <code>FOR ALL TABLES</code> и условиями строк через <code>WHERE</code> (row filters).</p>
+<p class="q">3. Чем начальное копирование отличается от последующей потоковой репликации?</p>
+<p>Начальное копирование (initial table sync) выполняется один раз при создании подписки: worker читает существующие строки опубликованных таблиц через обычный снимок/COPY (с ролью пользователя подписки) и вставляет их на подписчике. Потоковая репликация затем читает WAL-изменения (INSERT/UPDATE/DELETE) через логический слот и применяет их инкрементально. Между снимком и началом потока используется позиция LSN в слоте, чтобы не потерять изменения.</p>
+<p class="q">4. Почему нельзя указывать localhost в CONNECTION подписки, созданной внутри контейнера?</p>
+<p>Подписка создаётся на subscriber внутри его контейнера; <code>localhost</code> там — это сам контейнер subscriber, а не publisher. Соединение будет пытаться подключиться к локальному PostgreSQL (того же контейнера) и не найдёт издателя. Нужно использовать имя сервиса Compose <code>publisher</code> (или IP/имя в сети Compose), которое резолвится через встроенный DNS сети.</p>
+<p class="q">5. Что произойдёт с данными на subscriber после удаления публикации на publisher?</p>
+<p>Публикация — это описание того, что отдаётся; удаление публикации на publisher не удаляет и не меняет уже скопированные данные на subscriber. Он остаётся со своими таблицами и строками, но новые изменения перестанут приходить (поток по этой публикации прекратится); подписка, ссылающаяся на удалённую публикацию, получит ошибку/перестанет работать. Удаление подписки на subscriber удаляет её слот на publisher, но не наоборот.</p>
+<p class="q">6. Почему рост retained WAL на издателе возможен при длительной остановке подписчика?</p>
+<p>Логический слот хранит позицию (<code>confirmed_flush_lsn</code>), до которой подписчик подтвердил получение изменений, и не позволяет PostgreSQL удалять/перезаписывать сегменты WAL после этой позиции. Пока подписчик остановлен, слот остаётся неактивным, но живым, и WAL копится — это нужно для догона после запуска. При длительной паузе или забытом неактивном слоте объём WAL может занять весь диск; риск устраняют мониторингом слотов и удалением ненужных слотов (<code>pg_drop_replication_slot</code>).</p>
+
+<h2>8. Вывод</h2>
+<p>Стенд из двух контейнеров PostgreSQL 16 настроен и проверен: логическая репликация односторонняя (publisher → subscriber), публикация <code>products_pub</code> и подписка <code>products_sub</code> работают через слот <code>products_sub</code>; начальное копирование перенесло 3 строки; потоковые INSERT/UPDATE/DELETE применились и совпали с издателем; после паузы подписчика слот сохранил изменения и догон прошёл успешно.</p>
+<p>Ограничения логической репликации, подтверждённые в работе:</p>
+<ol>
+  <li><b>DDL не реплицируется</b> — схему на подписчике нужно создавать и менять отдельно, синхронно с издателем; добавление таблицы требует <code>ALTER PUBLICATION ADD TABLE</code>, грантов и <code>REFRESH PUBLICATION</code>.</li>
+  <li><b>Односторонность</b> — изменения, сделанные на subscriber, не возвращаются на publisher; это не замена двунаправленной репликации/HA.</li>
+  <li><b>Асинхронность и задержка</b> — по умолчанию поток асинхронный (<code>sync_state = async</code>); между COMMIT на издателе и применением на подписчике возможна задержка.</li>
+  <li><b>Зависимость от слотов и WAL</b> — неактивный слот удерживает WAL (риск переполнения диска); для UPDATE/DELETE нужна replica identity (PK).</li>
+  <li><b>Нужны совместимые роли и права</b> — роли репликации нужны <code>REPLICATION</code>, <code>CONNECT</code>, <code>USAGE</code> на схему и <code>SELECT</code> на публикуемые таблицы.</li>
+</ol>
+
+<h2>Приложение. Файлы проекта</h2>
+<ul>
+  <li><code>compose.yaml</code> — publisher (5433, wal_level=logical, max_wal_senders=10, max_replication_slots=10) и subscriber (5434) с отдельными томами и healthcheck.</li>
+  <li><code>publisher-init/01_init.sql</code> — схема <code>app</code>, таблица <code>app.products</code>, 3 строки, роль <code>replicator</code>, гранты, публикация <code>products_pub</code>.</li>
+  <li><code>subscriber-init/01_init.sql</code> — только структура <code>app.products</code>.</li>
+  <li><code>README.md</code> — инструкции запуска, проверок, очистки и фактические наблюдения.</li>
+</ul>
+
+</body>
+</html>
